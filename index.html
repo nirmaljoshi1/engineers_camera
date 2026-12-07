@@ -21,6 +21,7 @@ button:active{background:#3b4047}
 .mid:not(:has(label:not([hidden]))){display:none}
 label{display:flex;align-items:center;gap:12px}label input{flex:1}
 .bot{position:absolute;left:0;right:0;bottom:64px;display:flex;align-items:center;justify-content:center;gap:28px;padding:0 12px}
+#res{align-self:center;font-size:12px;text-shadow:0 0 3px #000}
 #shut{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:#fff;padding:0;box-shadow:0 0 0 3px #0008}
 #shut.vid{background:#e5383b}
 #shut.rec{border-radius:16px;transform:scale(.85)}
@@ -36,7 +37,7 @@ dialog form{display:grid;gap:10px}dialog p{margin:0 0 4px;line-height:1.4}
 <pre id="stamp"></pre>
 <div id="menu">
  <div class="top">
-  <button id="flip">Front/back</button><button id="lens">Lens</button><button id="torch" hidden>Torch</button>
+  <button id="flip">Front/back</button><button id="lens">Lens</button><button id="resb">Res</button><span id="res"></span><button id="torch" hidden>Torch</button>
   <button id="af">Refocus</button><button id="inst" hidden>Install app</button><button id="sleep">Sleep</button>
  </div>
  <div class="mid">
@@ -51,6 +52,8 @@ dialog form{display:grid;gap:10px}dialog p{margin:0 0 4px;line-height:1.4}
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),v=$('#v'),menu=$('#menu');
+const PRE=[['Max',4032,3024],['8 MP',3264,2448],['1080p',1920,1080],['720p',1280,720]];
+let ri=(()=>{try{return Math.min(3,Math.max(0,+localStorage.ri||0))}catch{return 0}})();
 let stream,track,devs=[],di=0,devId=null,facing='environment',gps=null,gerr='',wid=null,wl=null,asleep=false,idle,rec=null,mode='photo',tm,evt;
 let always=(()=>{try{return sessionStorage.always==='1'}catch{return false}})();
 const p2=n=>String(n).padStart(2,'0');
@@ -58,24 +61,50 @@ const fmt=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d
 const fname=(d,e)=>`JCM_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.${e}`;
 const lines=d=>[fmt(d),gps?`${gps.latitude.toFixed(6)}, ${gps.longitude.toFixed(6)}`:'GPS: no fix',gps?`Accuracy ±${Math.round(gps.accuracy)} m`:(gerr||'Accuracy: n/a')];
 const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2200)};
+const qv={},qb={};
+async function setC(k,n){qv[k]=n;if(qb[k])return;qb[k]=1;while(qv[k]!=null){const z=qv[k];qv[k]=null;await ap({[k]:z})}qb[k]=0}
 const ap=o=>track?track.applyConstraints({advanced:[o]}).catch(()=>{}):0;
 
-function drawStamp(x,w,h,d){const fs=Math.max(12,Math.round(Math.min(w,h)*.02)),L=lines(d),m=fs*.8;
+let hd=null,sx=0,sy=0,hOn=false,hp=0;
+const CARD=['N','NE','E','SE','S','SW','W','NW'];
+const hTxt=()=>hd==null?'--°':`${Math.round(hd)%360}° ${CARD[Math.round(hd/45)%8]}`;
+const esc=t=>t.replace(/[&<]/g,c=>c=='&'?'&amp;':'&lt;');
+function ch(a,b,g){const r=Math.PI/180,x=(b||0)*r,y=(g||0)*r,z=(a||0)*r,cX=Math.cos(x),cY=Math.cos(y),cZ=Math.cos(z),sX=Math.sin(x),sY=Math.sin(y),sZ=Math.sin(z);
+ return (Math.atan2(-cZ*sY-sZ*sX*cY,-sZ*sY+cZ*sX*cY)/r+360)%360}
+function oh(e){let h=null;
+ if(e.type==='deviceorientationabsolute'&&e.alpha!=null)h=ch(e.alpha,e.beta,e.gamma);
+ else if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;
+ if(h==null)return;if(track?.getSettings().facingMode==='user')h=(h+180)%360;
+ const r=Math.PI/180;if(hd==null){sx=Math.sin(h*r);sy=Math.cos(h*r)}else{sx+=(Math.sin(h*r)-sx)*.25;sy+=(Math.cos(h*r)-sy)*.25}
+ hd=(Math.atan2(sx,sy)/r+360)%360}
+function startHdg(){if(hOn)return;hOn=true;addEventListener('deviceorientationabsolute',oh,true);addEventListener('deviceorientation',oh,true)}
+function stopHdg(){hOn=false;hd=null;removeEventListener('deviceorientationabsolute',oh,true);removeEventListener('deviceorientation',oh,true)}
+addEventListener('pointerdown',()=>{if(!hp&&typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){hp=1;DeviceOrientationEvent.requestPermission().catch(()=>{})}},true);
+function svgC(){const h=hd??0,R=Math.PI/180;
+ const p=h<=0?'':h>=359.5?'<circle cx="50" cy="50" r="38" fill="#fff"/>':`<path d="M50 50V12A38 38 0 ${h>180?1:0} 1 ${(50+38*Math.sin(h*R)).toFixed(1)} ${(50-38*Math.cos(h*R)).toFixed(1)}Z" fill="#fff"/>`;
+ return `<svg viewBox="0 0 100 100" width="1.05em" height="1.05em" style="vertical-align:-.18em"><circle cx="50" cy="50" r="45" fill="#0007" stroke="#fff" stroke-width="8"/>${p}</svg>`}
+function drawStamp(x,w,h,d){const fs=Math.max(12,Math.round(Math.min(w,h)*.02)),L=lines(d),m=fs*.8,ly=i=>h-m-(2-i)*fs*1.25;
  x.font=`${fs}px ui-monospace,monospace`;x.textAlign='right';x.textBaseline='bottom';x.lineWidth=fs/5;x.lineJoin='round';x.strokeStyle='#000';x.fillStyle='#fff';
- L.forEach((t,i)=>{const y=h-m-(L.length-1-i)*fs*1.25;x.strokeText(t,w-m,y);x.fillText(t,w-m,y)})}
+ const T=(t,px,py)=>{x.strokeText(t,px,py);x.fillText(t,px,py)};
+ T(L[0],w-m,ly(0));T(L[1],w-m,ly(1));
+ const t=hTxt(),y=ly(2),r=fs*.5,tw=x.measureText(t).width,cx=w-m-tw-fs*.4-r,cy=y-fs*.45;
+ T(t,w-m,y);T(L[2],cx-r-fs*.5,y);
+ x.beginPath();x.arc(cx,cy,r,0,2*Math.PI);x.fillStyle='rgba(0,0,0,.45)';x.fill();x.lineWidth=fs/9;x.strokeStyle='#fff';x.stroke();
+ if(hd>0){x.beginPath();x.moveTo(cx,cy);x.arc(cx,cy,r*.8,-Math.PI/2,-Math.PI/2+(hd>=359.5?2*Math.PI:hd*Math.PI/180));x.closePath();x.fillStyle='#fff';x.fill()}}
 function place(){if(!v.videoWidth)return;const W=innerWidth,H=innerHeight,k=Math.min(W/v.videoWidth,H/v.videoHeight),
  f=Math.max(12,Math.round(Math.min(v.videoWidth,v.videoHeight)*.02))*k,m=f*.8,e=$('#stamp').style;
  e.fontSize=f+'px';e.right=((W-v.videoWidth*k)/2+m)+'px';e.bottom=((H-v.videoHeight*k)/2+m)+'px'}
-setInterval(()=>{if(!asleep){$('#stamp').textContent=lines(new Date()).join('\n');place()}},1000);
+setInterval(()=>{if(asleep)return;const L=lines(new Date());$('#stamp').innerHTML=esc(L[0])+'\n'+esc(L[1])+'\n'+esc(L[2])+'  '+svgC()+' '+hTxt();place()},250);
 v.addEventListener('loadedmetadata',place);v.addEventListener('resize',place);addEventListener('resize',place);
 
 async function startCam(){
- stopCam();const vid={width:{ideal:4032},height:{ideal:3024}};
+ stopCam();const vid={width:{ideal:PRE[ri][1]},height:{ideal:PRE[ri][2]}};
  if(devId)vid.deviceId={exact:devId};else vid.facingMode=facing;
  try{stream=await navigator.mediaDevices.getUserMedia({video:vid,audio:false})}catch(e){toast('Camera error: '+e.message);return}
  v.srcObject=stream;track=stream.getVideoTracks()[0];devId=track.getSettings().deviceId||devId;
  devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
  di=Math.max(0,devs.findIndex(d=>d.deviceId===devId));$('#lens').textContent=`Lens ${di+1}/${devs.length}`;caps();
+ const st=track.getSettings();$('#resb').textContent='Res: '+PRE[ri][0];$('#res').textContent=`${st.width}×${st.height}`;
 }
 function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=track=null;v.srcObject=null}
 function caps(){const c=track.getCapabilities?.()||{},s=track.getSettings();
@@ -83,11 +112,12 @@ function caps(){const c=track.getCapabilities?.()||{},s=track.getSettings();
  sl('#zoom','zoom');sl('#ev','exposureCompensation');$('#torch').hidden=!c.torch;
  const a={};if(c.focusMode?.includes('continuous'))a.focusMode='continuous';if(c.exposureMode?.includes('continuous'))a.exposureMode='continuous';
  if(Object.keys(a).length)ap(a);}
-$('#zoom').oninput=e=>ap({zoom:+e.target.value});
-$('#ev').oninput=e=>ap({exposureCompensation:+e.target.value});
+$('#zoom').oninput=e=>setC('zoom',+e.target.value);
+$('#ev').oninput=e=>setC('exposureCompensation',+e.target.value);
 let tOn=false;$('#torch').onclick=()=>{tOn=!tOn;ap({torch:tOn})};
 $('#af').onclick=async()=>{const f=track?.getCapabilities?.().focusMode||[];
  if(f.includes('single-shot')){await ap({focusMode:'single-shot'});setTimeout(()=>f.includes('continuous')&&ap({focusMode:'continuous'}),1200);toast('Refocusing')}else toast('Continuous autofocus is on')};
+$('#resb').onclick=()=>{if(rec)return;ri=(ri+1)%PRE.length;try{localStorage.ri=ri}catch{}startCam()};
 $('#flip').onclick=()=>{if(rec)return;facing=facing==='environment'?'user':'environment';devId=null;startCam()};
 $('#lens').onclick=()=>{if(rec||devs.length<2)return;devId=devs[(di+1)%devs.length].deviceId;startCam()};
 
@@ -122,9 +152,9 @@ function ui(){$('#shut').className=(mode==='video'?'vid':'')+(rec?' rec':'');$('
 $('#mode').onclick=()=>{if(rec)return;mode=mode==='photo'?'video':'photo';ui()};
 $('#shut').onclick=()=>mode==='photo'?snap():toggleRec();
 
-function sleep(){if(rec||asleep)return;asleep=true;clearTimeout(idle);stopCam();stopGPS();wl?.release?.().catch(()=>{});wl=null;
+function sleep(){if(rec||asleep)return;asleep=true;clearTimeout(idle);stopCam();stopGPS();stopHdg();wl?.release?.().catch(()=>{});wl=null;
  menu.classList.remove('on');$('#slp').hidden=false}
-async function wake(){asleep=false;$('#slp').hidden=true;await startCam();startGPS();lock();bump()}
+async function wake(){asleep=false;$('#slp').hidden=true;await startCam();startGPS();startHdg();lock();bump()}
 $('#sleep').onclick=sleep;$('#slp').onclick=wake;
 function bump(){clearTimeout(idle);if(!asleep)idle=setTimeout(()=>{if(rec||$('#dlg').open)bump();else sleep()},60000)}
 ['pointerdown','touchstart','keydown'].forEach(t=>addEventListener(t,bump,{capture:true,passive:true}));
@@ -134,12 +164,12 @@ const pts=new Map();let pd=0,pz=1,pinched=false;
 v.addEventListener('pointerdown',e=>{pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size===2){const[a,b]=[...pts.values()];pd=Math.hypot(a[0]-b[0],a[1]-b[1]);pz=+$('#zoom').value||1;pinched=true}});
 v.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size!==2||!pd)return;
  const z=$('#zoom');if(z.parentElement.hidden)return;const[a,b]=[...pts.values()],r=Math.hypot(a[0]-b[0],a[1]-b[1])/pd,n=Math.min(+z.max,Math.max(+z.min,pz*r));
- z.value=n;ap({zoom:n});toast(n.toFixed(1)+'×')});
+ z.value=n;setC('zoom',n);toast(n.toFixed(1)+'×')});
 const pup=e=>{pts.delete(e.pointerId);if(pts.size<2)pd=0;if(!pts.size)setTimeout(()=>pinched=false,300)};
 v.addEventListener('pointerup',pup);v.addEventListener('pointercancel',pup);
 v.addEventListener('click',()=>{if(!pinched)menu.classList.toggle('on')});
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();evt=e;$('#inst').hidden=false});
 $('#inst').onclick=async()=>{if(!evt)return;evt.prompt();await evt.userChoice;evt=null;$('#inst').hidden=true};
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-ui();startCam();startGPS();lock();bump();
+ui();startCam();startGPS();startHdg();lock();bump();
 </script></body></html>
