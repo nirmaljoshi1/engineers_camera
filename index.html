@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Engineers Camera</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:15px system-ui,sans-serif;overflow:hidden;touch-action:manipulation;user-select:none}
+#v{touch-action:none;position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#stamp{position:fixed;right:max(8px,env(safe-area-inset-right));bottom:max(6px,env(safe-area-inset-bottom));margin:0;font:10px/1.3 ui-monospace,Menlo,monospace;text-align:right;text-shadow:0 0 3px #000,0 0 3px #000;pointer-events:none}
+#menu{position:fixed;inset:0;opacity:0;transition:opacity .15s;pointer-events:none}
+#menu>*{pointer-events:none}
+#menu.on{opacity:1}#menu.on>*{pointer-events:auto}
+.top{position:absolute;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:8px;padding:max(10px,env(safe-area-inset-top)) 12px 18px;background:linear-gradient(#000c,#0000)}
+button{font:inherit;color:#fff;background:#2a2d31;border:1px solid #4a4f57;border-radius:8px;padding:9px 13px}
+button:active{background:#3b4047}
+.mid{position:absolute;left:12px;right:12px;bottom:170px;display:grid;gap:10px;max-width:420px;margin:auto;padding:10px 12px;background:#000a;border-radius:10px}
+.mid:not(:has(label:not([hidden]))){display:none}
+label{display:flex;align-items:center;gap:12px}label input{flex:1}
+.bot{position:absolute;left:0;right:0;bottom:64px;display:flex;align-items:center;justify-content:center;gap:28px;padding:0 12px}
+#shut{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:#fff;padding:0;box-shadow:0 0 0 3px #0008}
+#shut.vid{background:#e5383b}
+#shut.rec{border-radius:16px;transform:scale(.85)}
+#rt{min-width:60px;font:14px ui-monospace,monospace;color:#ff8a8a}
+#slp{position:fixed;inset:0;z-index:5;background:#000;display:grid;place-content:center;text-align:center;color:#9aa0a6;font-size:18px;line-height:1.6}
+dialog{border:1px solid #4a4f57;border-radius:12px;background:#1b1d20;color:#fff;max-width:340px;padding:18px}
+dialog::backdrop{background:#000a}
+dialog form{display:grid;gap:10px}dialog p{margin:0 0 4px;line-height:1.4}
+#toast{position:fixed;left:50%;top:max(14px,env(safe-area-inset-top));transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:6}
+#toast.on{opacity:1}
+</style></head><body>
+<video id="v" autoplay playsinline muted></video>
+<pre id="stamp"></pre>
+<div id="menu">
+ <div class="top">
+  <button id="flip">Front/back</button><button id="lens">Lens</button><button id="torch" hidden>Torch</button>
+  <button id="af">Refocus</button><button id="inst" hidden>Install app</button><button id="sleep">Sleep</button>
+ </div>
+ <div class="mid">
+  <label hidden>Zoom<input id="zoom" type="range"></label>
+  <label hidden>Exposure<input id="ev" type="range"></label>
+ </div>
+ <div class="bot"><button id="mode">Video</button><button id="shut" aria-label="Capture"></button><span id="rt"></span></div>
+</div>
+<div id="slp" hidden><div>Camera asleep<br>Tap to wake</div></div>
+<dialog id="dlg"><form method="dialog"><p id="dmsg"></p>
+ <button value="save">Save</button><button value="always">Always save this session</button><button value="cancel">Cancel</button></form></dialog>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),v=$('#v'),menu=$('#menu');
+let stream,track,devs=[],di=0,devId=null,facing='environment',gps=null,gerr='',wid=null,wl=null,asleep=false,idle,rec=null,mode='photo',tm,evt;
+let always=(()=>{try{return sessionStorage.always==='1'}catch{return false}})();
+const p2=n=>String(n).padStart(2,'0');
+const fmt=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+const fname=(d,e)=>`JCM_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.${e}`;
+const lines=d=>[fmt(d),gps?`${gps.latitude.toFixed(6)}, ${gps.longitude.toFixed(6)}`:'GPS: no fix',gps?`Accuracy ±${Math.round(gps.accuracy)} m`:(gerr||'Accuracy: n/a')];
+const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2200)};
+const ap=o=>track?track.applyConstraints({advanced:[o]}).catch(()=>{}):0;
+
+function drawStamp(x,w,h,d){const fs=Math.max(12,Math.round(Math.min(w,h)*.02)),L=lines(d),m=fs*.8;
+ x.font=`${fs}px ui-monospace,monospace`;x.textAlign='right';x.textBaseline='bottom';x.lineWidth=fs/5;x.lineJoin='round';x.strokeStyle='#000';x.fillStyle='#fff';
+ L.forEach((t,i)=>{const y=h-m-(L.length-1-i)*fs*1.25;x.strokeText(t,w-m,y);x.fillText(t,w-m,y)})}
+function place(){if(!v.videoWidth)return;const W=innerWidth,H=innerHeight,k=Math.min(W/v.videoWidth,H/v.videoHeight),
+ f=Math.max(12,Math.round(Math.min(v.videoWidth,v.videoHeight)*.02))*k,m=f*.8,e=$('#stamp').style;
+ e.fontSize=f+'px';e.right=((W-v.videoWidth*k)/2+m)+'px';e.bottom=((H-v.videoHeight*k)/2+m)+'px'}
+setInterval(()=>{if(!asleep){$('#stamp').textContent=lines(new Date()).join('\n');place()}},1000);
+v.addEventListener('loadedmetadata',place);v.addEventListener('resize',place);addEventListener('resize',place);
+
+async function startCam(){
+ stopCam();const vid={width:{ideal:4032},height:{ideal:3024}};
+ if(devId)vid.deviceId={exact:devId};else vid.facingMode=facing;
+ try{stream=await navigator.mediaDevices.getUserMedia({video:vid,audio:false})}catch(e){toast('Camera error: '+e.message);return}
+ v.srcObject=stream;track=stream.getVideoTracks()[0];devId=track.getSettings().deviceId||devId;
+ devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+ di=Math.max(0,devs.findIndex(d=>d.deviceId===devId));$('#lens').textContent=`Lens ${di+1}/${devs.length}`;caps();
+}
+function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=track=null;v.srcObject=null}
+function caps(){const c=track.getCapabilities?.()||{},s=track.getSettings();
+ const sl=(id,k)=>{const r=c[k],e=$(id);e.parentElement.hidden=!r;if(r){e.min=r.min;e.max=r.max;e.step=r.step||.1;e.value=s[k]??r.min}};
+ sl('#zoom','zoom');sl('#ev','exposureCompensation');$('#torch').hidden=!c.torch;
+ const a={};if(c.focusMode?.includes('continuous'))a.focusMode='continuous';if(c.exposureMode?.includes('continuous'))a.exposureMode='continuous';
+ if(Object.keys(a).length)ap(a);}
+$('#zoom').oninput=e=>ap({zoom:+e.target.value});
+$('#ev').oninput=e=>ap({exposureCompensation:+e.target.value});
+let tOn=false;$('#torch').onclick=()=>{tOn=!tOn;ap({torch:tOn})};
+$('#af').onclick=async()=>{const f=track?.getCapabilities?.().focusMode||[];
+ if(f.includes('single-shot')){await ap({focusMode:'single-shot'});setTimeout(()=>f.includes('continuous')&&ap({focusMode:'continuous'}),1200);toast('Refocusing')}else toast('Continuous autofocus is on')};
+$('#flip').onclick=()=>{if(rec)return;facing=facing==='environment'?'user':'environment';devId=null;startCam()};
+$('#lens').onclick=()=>{if(rec||devs.length<2)return;devId=devs[(di+1)%devs.length].deviceId;startCam()};
+
+function startGPS(){if(!navigator.geolocation||wid!==null)return;
+ wid=navigator.geolocation.watchPosition(p=>{gps=p.coords;gerr=''},e=>{gps=null;gerr='GPS: '+e.message},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
+function stopGPS(){if(wid!==null)navigator.geolocation.clearWatch(wid);wid=null}
+async function lock(){try{wl=await navigator.wakeLock?.request('screen')}catch{}}
+
+function ask(){return new Promise(r=>{const d=$('#dlg');
+ $('#dmsg').textContent=gps?`GPS accuracy is ±${Math.round(gps.accuracy)} m, worse than 20 m. Save anyway?`:'No GPS fix yet. Save without location?';
+ d.onclose=()=>r(d.returnValue);d.returnValue='cancel';d.showModal()})}
+async function gpsOk(){if(always||(gps&&gps.accuracy<=20))return true;const a=await ask();
+ if(a==='always'){always=true;try{sessionStorage.always='1'}catch{}}return a==='save'||a==='always'}
+
+function save(b,n){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Saved '+n)}
+async function snap(){if(!v.videoWidth||!await gpsOk())return;
+ const d=new Date(),w=v.videoWidth,h=v.videoHeight,c=document.createElement('canvas');c.width=w;c.height=h;
+ const x=c.getContext('2d');x.drawImage(v,0,0,w,h);drawStamp(x,w,h,d);c.toBlob(b=>save(b,fname(d,'jpg')),'image/jpeg',.95)}
+async function toggleRec(){
+ if(rec){rec.stop();return}if(!v.videoWidth||!await gpsOk())return;
+ const w=v.videoWidth,h=v.videoHeight,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');let on=true;
+ const draw=()=>{if(!on)return;x.drawImage(v,0,0,w,h);drawStamp(x,w,h,new Date());requestAnimationFrame(draw)};draw();
+ const out=c.captureStream(30);let mic=null;
+ try{mic=await navigator.mediaDevices.getUserMedia({audio:true});mic.getAudioTracks().forEach(t=>out.addTrack(t))}catch{}
+ const mt=['video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'',ch=[],d0=new Date();
+ rec=new MediaRecorder(out,{mimeType:mt,videoBitsPerSecond:12e6});
+ rec.ondataavailable=e=>e.data.size&&ch.push(e.data);
+ rec.onstop=()=>{on=false;mic?.getTracks().forEach(t=>t.stop());clearInterval(tm);$('#rt').textContent='';
+  save(new Blob(ch,{type:mt}),fname(d0,mt.includes('mp4')?'mp4':'webm'));rec=null;ui();bump()};
+ rec.start(1000);const t0=Date.now();tm=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000);$('#rt').textContent=`● ${p2(Math.floor(s/60))}:${p2(s%60)}`},500);ui()}
+function ui(){$('#shut').className=(mode==='video'?'vid':'')+(rec?' rec':'');$('#mode').textContent=mode==='photo'?'Video':'Photo'}
+$('#mode').onclick=()=>{if(rec)return;mode=mode==='photo'?'video':'photo';ui()};
+$('#shut').onclick=()=>mode==='photo'?snap():toggleRec();
+
+function sleep(){if(rec||asleep)return;asleep=true;clearTimeout(idle);stopCam();stopGPS();wl?.release?.().catch(()=>{});wl=null;
+ menu.classList.remove('on');$('#slp').hidden=false}
+async function wake(){asleep=false;$('#slp').hidden=true;await startCam();startGPS();lock();bump()}
+$('#sleep').onclick=sleep;$('#slp').onclick=wake;
+function bump(){clearTimeout(idle);if(!asleep)idle=setTimeout(()=>{if(rec||$('#dlg').open)bump();else sleep()},60000)}
+['pointerdown','touchstart','keydown'].forEach(t=>addEventListener(t,bump,{capture:true,passive:true}));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)sleep()});
+
+const pts=new Map();let pd=0,pz=1,pinched=false;
+v.addEventListener('pointerdown',e=>{pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size===2){const[a,b]=[...pts.values()];pd=Math.hypot(a[0]-b[0],a[1]-b[1]);pz=+$('#zoom').value||1;pinched=true}});
+v.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size!==2||!pd)return;
+ const z=$('#zoom');if(z.parentElement.hidden)return;const[a,b]=[...pts.values()],r=Math.hypot(a[0]-b[0],a[1]-b[1])/pd,n=Math.min(+z.max,Math.max(+z.min,pz*r));
+ z.value=n;ap({zoom:n});toast(n.toFixed(1)+'×')});
+const pup=e=>{pts.delete(e.pointerId);if(pts.size<2)pd=0;if(!pts.size)setTimeout(()=>pinched=false,300)};
+v.addEventListener('pointerup',pup);v.addEventListener('pointercancel',pup);
+v.addEventListener('click',()=>{if(!pinched)menu.classList.toggle('on')});
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();evt=e;$('#inst').hidden=false});
+$('#inst').onclick=async()=>{if(!evt)return;evt.prompt();await evt.userChoice;evt=null;$('#inst').hidden=true};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+ui();startCam();startGPS();lock();bump();
+</script></body></html>
